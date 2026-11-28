@@ -86,7 +86,8 @@ jobs:
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk Experimental Driver Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048
           Export-Certificate -Cert $cert -FilePath "$out/VirtDesk-Test.cer" | Out-Null
           Write-Host 'Importing certificate into runner trust store'
-          Import-Certificate -FilePath "$out/VirtDesk-Test.cer" -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+          & certutil.exe -f -addstore Root "$out/VirtDesk-Test.cer"
+          if ($LASTEXITCODE) { throw "Runner certificate trust failed" }
           Write-Host 'Signing SYS'
           & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.sys"
           if ($LASTEXITCODE) { throw 'SYS signing failed' }
