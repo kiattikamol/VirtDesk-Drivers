@@ -80,7 +80,7 @@ jobs:
           if ($inf -notmatch '(?im)^\s*CatalogFile\s*=\s*viogpudo\.cat' -or $inf -notmatch 'NTarm64') { throw 'Unexpected INF' }
           $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
           $sign = Get-ChildItem $kits -Filter signtool.exe -Recurse | Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
-          $cat = Get-ChildItem $kits -Filter Inf2Cat.exe -Recurse | Sort-Object FullName -Descending | Select-Object -First 1
+          $cat = Get-Item (Join-Path $kits '10.0.26100.0\x86\Inf2Cat.exe')
           if (!$sign -or !$cat) { throw 'Signing tools missing' }
           Write-Host 'Creating certificate'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk Experimental Driver Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048
@@ -92,7 +92,7 @@ jobs:
           & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.sys"
           if ($LASTEXITCODE) { throw 'SYS signing failed' }
           Write-Host 'Generating catalog'
-          & $cat.FullName "/driver:$($driver.FullName)" /os:10_ARM64 /uselocaltime
+          & $cat.FullName "/driver:$($driver.FullName)" /os:10_GE_ARM64 /uselocaltime /verbose
           if ($LASTEXITCODE -or !(Test-Path "$driver/viogpudo.cat")) { throw 'Catalog generation failed' }
           Write-Host 'Signing catalog'
           & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.cat"
