@@ -1,0 +1,65 @@
+name: VirtDesk Graphics ARM64 (experimental, unsigned)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/graphics-arm64.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Get upstream patch PR 1717
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/virtio-win/kvm-guest-drivers-windows.git upstream
+          if ($LASTEXITCODE -ne 0) { throw 'git clone failed' }
+          git -C upstream fetch origin refs/pull/1717/head
+          if ($LASTEXITCODE -ne 0) { throw 'PR fetch failed' }
+          git -C upstream checkout --detach de6150dec6089c12c7e00de4e738ef2777d26ae5
+          if ($LASTEXITCODE -ne 0) { throw 'git checkout failed' }
+          git -C upstream submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'submodule update failed' }
+          git -C upstream rev-parse HEAD | Set-Content source-commit.txt
+      - name: Build ARM64 viogpudo
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          if (!$msbuild) { throw 'MSBuild not found' }
+          Push-Location upstream
+          try {
+            & $msbuild 'VirtIO\VirtioLib.vcxproj' '/m' '/p:Configuration=Win11 Release' '/p:Platform=ARM64' '/p:SignMode=Off' '/p:RunInf2Cat=false' '/bl:..\virtiolib.binlog'
+            if ($LASTEXITCODE -ne 0) { throw 'VirtioLib build failed' }
+            & $msbuild 'viogpu\viogpudo\viogpudo.vcxproj' '/m' '/p:Configuration=Win11 Release' '/p:Platform=ARM64' '/p:SignMode=Off' '/p:RunInf2Cat=false' '/bl:..\viogpudo.binlog'
+            if ($LASTEXITCODE -ne 0) { throw 'viogpudo build failed' }
+          } finally { Pop-Location }
+      - name: Assemble unsigned output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sys = Get-ChildItem upstream\viogpu\viogpudo -Filter viogpudo.sys -Recurse -File | Where-Object { $_.FullName -match 'win11_arm64' } | Select-Object -First 1
+          if (!$sys) { throw 'ARM64 SYS not found' }
+          $out = 'artifact\unsigned-arm64'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item $sys.FullName "$out\viogpudo.sys"
+          $inf = Get-ChildItem upstream\viogpu\viogpudo -Filter viogpudo.inf -Recurse -File | Where-Object { $_.FullName -match 'win11_arm64' } | Select-Object -First 1
+          if ($inf) { Copy-Item $inf.FullName "$out\viogpudo.inf" }
+          Copy-Item source-commit.txt "$out\source-commit.txt"
+          Set-Content "$out\NOT-FOR-INSTALLATION.txt" 'UNSIGNED EXPERIMENTAL BUILD. Do not install. Complete package and signing required.'
+          Get-FileHash "$out\viogpudo.sys" -Algorithm SHA256 | Format-List | Out-String | Set-Content "$out\sha256.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtdesk-graphics-v2-unsigned-arm64
+          path: artifact/unsigned-arm64/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: virtdesk-build-logs
+          path: |
+            *.binlog
+            source-commit.txt
+          if-no-files-found: ignore
