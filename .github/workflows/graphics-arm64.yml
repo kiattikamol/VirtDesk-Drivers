@@ -36,6 +36,8 @@ jobs:
           $p = 'upstream/viogpu/viogpudo/viogpudo.cpp'
           $s = (Get-Content $p -Raw).Replace("`r`n", "`n")
           function Replace-Exact([string]$old,[string]$new) {
+            $old = $old.Replace("`r`n", "`n")
+            $new = $new.Replace("`r`n", "`n")
             if ([regex]::Matches($script:s,[regex]::Escape($old)).Count -ne 1) { throw "Patch anchor mismatch: $old" }
             $script:s = $script:s.Replace($old,$new)
           }
@@ -68,10 +70,15 @@ jobs:
                   m_CtrlQueue.DestroyResource(resid);
           '@
           Replace-Exact $old $new
+          [System.IO.File]::WriteAllText((Resolve-Path $p).Path, $s, [System.Text.UTF8Encoding]::new($false))
           git -C upstream diff --check
           if ($LASTEXITCODE) { throw 'Patch whitespace check failed' }
           git -C upstream diff -- viogpu/viogpudo/viogpudo.cpp | Set-Content v31-source.patch
+          if (!(Get-Item v31-source.patch).Length) { throw 'Source patch is empty' }
+          git -C upstream diff --exit-code -- viogpu/viogpudo/viogpudo.cpp
+          if ($LASTEXITCODE -ne 1) { throw 'Expected modified source file' }
           Get-Content v31-source.patch
+          $global:LASTEXITCODE = 0
       - name: Verify cross-build runner and WDK
         shell: pwsh
         run: |
