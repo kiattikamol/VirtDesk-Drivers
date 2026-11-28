@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: windows-2025
+    runs-on: windows-11-arm
     timeout-minutes: 60
     steps:
       - name: Get upstream patch PR 1717
@@ -23,6 +23,19 @@ jobs:
           git -C upstream submodule update --init --recursive
           if ($LASTEXITCODE -ne 0) { throw 'submodule update failed' }
           git -C upstream rev-parse HEAD | Set-Content source-commit.txt
+      - name: Verify native ARM64 runner and WDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Runner arch: $env:PROCESSOR_ARCHITECTURE | Image: $env:ImageOS $env:ImageVersion"
+          $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\\10'
+          if (!(Test-Path $kitsRoot)) { throw "Windows Kits directory missing: $kitsRoot" }
+          $headers = @(Get-ChildItem (Join-Path $kitsRoot 'Include') -Filter ntddk.h -Recurse -File -ErrorAction SilentlyContinue)
+          $headers | ForEach-Object { Write-Host "WDK header: $($_.FullName)" }
+          if ($headers.Count -eq 0) { throw 'No WDK ntddk.h; this runner cannot build kernel drivers' }
+          $msbuild = & "${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\\**\\Bin\\MSBuild.exe' | Select-Object -First 1
+          if (!$msbuild) { throw 'MSBuild not found' }
+          Write-Host "MSBuild: $msbuild"
       - name: Build ARM64 viogpudo
         shell: pwsh
         run: |
