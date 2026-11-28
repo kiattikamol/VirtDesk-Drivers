@@ -1,4 +1,4 @@
-name: VirtDesk Graphics ARM64 (experimental, unsigned)
+name: VirtDesk Graphics ARM64 (experimental, test-signed)
 on:
   workflow_dispatch:
   push:
@@ -23,7 +23,7 @@ jobs:
           git -C upstream submodule update --init --recursive
           if ($LASTEXITCODE -ne 0) { throw 'submodule update failed' }
           git -C upstream rev-parse HEAD | Set-Content source-commit.txt
-      - name: Verify native ARM64 runner and WDK
+      - name: Verify cross-build runner and WDK
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -63,6 +63,54 @@ jobs:
           Copy-Item source-commit.txt "$out\source-commit.txt"
           Set-Content "$out\NOT-FOR-INSTALLATION.txt" 'UNSIGNED EXPERIMENTAL BUILD; INF/package verification and API Validator disabled for CI compilation. Do NOT install. Complete independent validation, catalog generation and signing required.'
           Get-FileHash "$out\viogpudo.sys" -Algorithm SHA256 | Format-List | Out-String | Set-Content "$out\sha256.txt"
+      - name: Generate test-signed package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = New-Item -ItemType Directory -Force artifact/test-signed-arm64
+          $driver = New-Item -ItemType Directory -Force "$out/Driver"
+          Copy-Item artifact/unsigned-arm64/viogpudo.sys,artifact/unsigned-arm64/viogpudo.inf $driver
+          $inf = Get-Content "$driver/viogpudo.inf" -Raw
+          if ($inf -notmatch '(?im)^\s*CatalogFile\s*=\s*viogpudo\.cat' -or $inf -notmatch 'NTarm64') { throw 'Unexpected INF' }
+          $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $sign = Get-ChildItem $kits -Filter signtool.exe -Recurse | Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
+          $cat = Get-ChildItem $kits -Filter Inf2Cat.exe -Recurse | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$sign -or !$cat) { throw 'Signing tools missing' }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk Experimental Driver Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048
+          Export-Certificate -Cert $cert -FilePath "$out/VirtDesk-Test.cer" | Out-Null
+          Import-Certificate -FilePath "$out/VirtDesk-Test.cer" -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+          & $sign.FullName sign /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.sys"
+          if ($LASTEXITCODE) { throw 'SYS signing failed' }
+          & $cat.FullName "/driver:$($driver.FullName)" /os:10_ARM64 /uselocaltime
+          if ($LASTEXITCODE -or !(Test-Path "$driver/viogpudo.cat")) { throw 'Catalog generation failed' }
+          & $sign.FullName sign /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.cat"
+          if ($LASTEXITCODE) { throw 'CAT signing failed' }
+          & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.sys"
+          if ($LASTEXITCODE) { throw 'SYS catalog verification failed' }
+          & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.inf"
+          if ($LASTEXITCODE) { throw 'INF catalog verification failed' }
+          Copy-Item source-commit.txt $out
+          @'
+          $ErrorActionPreference = 'Stop'
+          if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run as Administrator' }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') { throw 'ARM64 PowerShell required' }
+          if ((bcdedit /enum '{current}' | Out-String) -notmatch 'testsigning\s+Yes') { throw 'Enable Test Mode and reboot first' }
+          $backup = Join-Path $env:SystemDrive ('VirtDesk-DriverBackup-' + (Get-Date -Format yyyyMMdd-HHmmss))
+          New-Item -ItemType Directory -Path $backup | Out-Null
+          pnputil /export-driver * $backup
+          if ($LASTEXITCODE) { throw 'Driver backup failed' }
+          Import-Certificate -FilePath "$PSScriptRoot/VirtDesk-Test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath "$PSScriptRoot/VirtDesk-Test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          pnputil /add-driver "$PSScriptRoot/Driver/viogpudo.inf" /install
+          if ($LASTEXITCODE -notin 0,3010) { throw 'Driver installation failed' }
+          Write-Host "Backup: $backup. Verify selected driver in Device Manager before reboot."
+          '@ | Set-Content "$out/Install.ps1"
+          Set-Content "$out/README.txt" 'Experimental test-signed package. Not Microsoft signed. INF/API build-time validators were skipped; catalog checks do not replace them. Backup entire VM before installing. No automatic recovery or EXE yet. Use elevated ARM64 PowerShell to run Install.ps1. Restore VM backup if display fails.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtdesk-graphics-v2-test-signed-arm64
+          path: artifact/test-signed-arm64/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: virtdesk-graphics-v2-unsigned-arm64
