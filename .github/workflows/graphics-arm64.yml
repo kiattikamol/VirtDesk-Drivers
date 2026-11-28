@@ -63,7 +63,13 @@ jobs:
           Copy-Item source-commit.txt "$out\source-commit.txt"
           Set-Content "$out\NOT-FOR-INSTALLATION.txt" 'UNSIGNED EXPERIMENTAL BUILD; INF/package verification and API Validator disabled for CI compilation. Do NOT install. Complete independent validation, catalog generation and signing required.'
           Get-FileHash "$out\viogpudo.sys" -Algorithm SHA256 | Format-List | Out-String | Set-Content "$out\sha256.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtdesk-graphics-v2-unsigned-arm64
+          path: artifact/unsigned-arm64/
+          if-no-files-found: error
       - name: Generate test-signed package
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -76,14 +82,19 @@ jobs:
           $sign = Get-ChildItem $kits -Filter signtool.exe -Recurse | Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
           $cat = Get-ChildItem $kits -Filter Inf2Cat.exe -Recurse | Sort-Object FullName -Descending | Select-Object -First 1
           if (!$sign -or !$cat) { throw 'Signing tools missing' }
+          Write-Host 'Creating certificate'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk Experimental Driver Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048
           Export-Certificate -Cert $cert -FilePath "$out/VirtDesk-Test.cer" | Out-Null
+          Write-Host 'Importing certificate into runner trust store'
           Import-Certificate -FilePath "$out/VirtDesk-Test.cer" -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-          & $sign.FullName sign /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.sys"
+          Write-Host 'Signing SYS'
+          & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.sys"
           if ($LASTEXITCODE) { throw 'SYS signing failed' }
+          Write-Host 'Generating catalog'
           & $cat.FullName "/driver:$($driver.FullName)" /os:10_ARM64 /uselocaltime
           if ($LASTEXITCODE -or !(Test-Path "$driver/viogpudo.cat")) { throw 'Catalog generation failed' }
-          & $sign.FullName sign /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.cat"
+          Write-Host 'Signing catalog'
+          & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.cat"
           if ($LASTEXITCODE) { throw 'CAT signing failed' }
           & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.sys"
           if ($LASTEXITCODE) { throw 'SYS catalog verification failed' }
@@ -110,11 +121,6 @@ jobs:
         with:
           name: virtdesk-graphics-v2-test-signed-arm64
           path: artifact/test-signed-arm64/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: virtdesk-graphics-v2-unsigned-arm64
-          path: artifact/unsigned-arm64/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
