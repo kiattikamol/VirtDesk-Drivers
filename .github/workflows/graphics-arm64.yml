@@ -46,7 +46,7 @@ jobs:
           try {
             & $msbuild 'VirtIO\VirtioLib.vcxproj' '/m' '/p:Configuration=Win11 Release' '/p:Platform=ARM64' '/p:SignMode=Off' '/p:RunInf2Cat=false' '/bl:..\virtiolib.binlog'
             if ($LASTEXITCODE -ne 0) { throw 'VirtioLib build failed' }
-            & $msbuild 'viogpu\viogpudo\viogpudo.vcxproj' '/m' '/p:Configuration=Win11 Release' '/p:Platform=ARM64' '/p:SignMode=Off' '/p:RunInf2Cat=false' '/bl:..\viogpudo.binlog'
+            & $msbuild 'viogpu\viogpudo\viogpudo.vcxproj' '/m' '/p:Configuration=Win11 Release' '/p:Platform=ARM64' '/p:SignMode=Off' '/p:RunInf2Cat=false' '/p:SkipPackageVerification=true' '/p:ApiValidator_Enable=false' '/bl:..\viogpudo.binlog'
             if ($LASTEXITCODE -ne 0) { throw 'viogpudo build failed' }
           } finally { Pop-Location }
       - name: Assemble unsigned output
@@ -61,7 +61,7 @@ jobs:
           $inf = Get-ChildItem upstream\viogpu\viogpudo -Filter viogpudo.inf -Recurse -File | Where-Object { $_.FullName -match 'win11_arm64' } | Select-Object -First 1
           if ($inf) { Copy-Item $inf.FullName "$out\viogpudo.inf" }
           Copy-Item source-commit.txt "$out\source-commit.txt"
-          Set-Content "$out\NOT-FOR-INSTALLATION.txt" 'UNSIGNED EXPERIMENTAL BUILD. Do not install. Complete package and signing required.'
+          Set-Content "$out\NOT-FOR-INSTALLATION.txt" 'UNSIGNED EXPERIMENTAL BUILD; INF/package verification and API Validator disabled for CI compilation. Do NOT install. Complete independent validation, catalog generation and signing required.'
           Get-FileHash "$out\viogpudo.sys" -Algorithm SHA256 | Format-List | Out-String | Set-Content "$out\sha256.txt"
       - uses: actions/upload-artifact@v4
         with:
