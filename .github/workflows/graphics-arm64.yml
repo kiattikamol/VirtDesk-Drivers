@@ -1,4 +1,4 @@
-name: VirtDesk Graphics v3.3 ARM64 (cold-boot experiments)
+name: VirtDesk Graphics v3.4 ARM64 (cold-boot experiments)
 on:
   workflow_dispatch:
   push:
@@ -32,16 +32,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: virtdesk-source
-      - name: Apply v3.3 VidPN and lifecycle source
+      - name: Apply v3.4 VidPN and lifecycle source
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Copy-Item virtdesk-source/v33/viogpudo.cpp,virtdesk-source/v32/viogpudo.h upstream/viogpu/viogpudo/
+          Copy-Item virtdesk-source/v34/viogpudo.cpp,virtdesk-source/v32/viogpudo.h upstream/viogpu/viogpudo/
           git -C upstream diff --check
           if ($LASTEXITCODE) { throw 'Patch check failed' }
-          git -C upstream diff -- viogpu/viogpudo | Set-Content v33-source.patch
-          if (!(Get-Item v33-source.patch).Length) { throw 'Empty patch' }
-          Get-Content v33-source.patch
+          git -C upstream diff -- viogpu/viogpudo | Set-Content v34-source.patch
+          if (!(Get-Item v34-source.patch).Length) { throw 'Empty patch' }
+          Get-Content v34-source.patch
       - name: Verify cross-build runner and WDK
         shell: pwsh
         run: |
@@ -84,7 +84,7 @@ jobs:
           Get-FileHash "$out\viogpudo.sys" -Algorithm SHA256 | Format-List | Out-String | Set-Content "$out\sha256.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: virtdesk-graphics-v33-${{ matrix.variant }}-unsigned-arm64
+          name: virtdesk-graphics-v34-${{ matrix.variant }}-unsigned-arm64
           path: artifact/unsigned-arm64/
           if-no-files-found: error
       - name: Generate test-signed package
@@ -96,7 +96,7 @@ jobs:
           $driver = New-Item -ItemType Directory -Force "$out/Driver"
           Copy-Item artifact/unsigned-arm64/viogpudo.sys,artifact/unsigned-arm64/viogpudo.inf $driver
           $inf = Get-Content "$driver/viogpudo.inf" -Raw
-          $inf = [regex]::Replace($inf, '(?im)^\s*DriverVer\s*=.*$', "DriverVer=11/29/2026,100.6.103.58000")
+          $inf = [regex]::Replace($inf, '(?im)^\s*DriverVer\s*=.*$', "DriverVer=11/29/2026,100.6.104.58000")
           Set-Content "$driver/viogpudo.inf" $inf -Encoding ascii
           if ($inf -notmatch '(?im)^\s*CatalogFile\s*=\s*viogpudo\.cat' -or $inf -notmatch 'NTarm64') { throw 'Unexpected INF' }
           $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
@@ -104,7 +104,7 @@ jobs:
           $cat = Get-Item (Join-Path $kits '10.0.26100.0\x86\Inf2Cat.exe')
           if (!$sign -or !$cat) { throw 'Signing tools missing' }
           Write-Host 'Creating certificate'
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk v3.3 ${{ matrix.variant }} Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048 -NotBefore (Get-Date).AddDays(-2) -NotAfter (Get-Date).AddYears(2)
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk v3.4 ${{ matrix.variant }} Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048 -NotBefore (Get-Date).AddDays(-2) -NotAfter (Get-Date).AddYears(2)
           Export-Certificate -Cert $cert -FilePath "$out/VirtDesk-Test.cer" | Out-Null
           Write-Host 'Importing certificate into runner trust store'
           & certutil.exe -f -addstore Root "$out/VirtDesk-Test.cer"
@@ -122,7 +122,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'SYS catalog verification failed' }
           & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.inf"
           if ($LASTEXITCODE) { throw 'INF catalog verification failed' }
-          Copy-Item source-commit.txt,v33-source.patch $out
+          Copy-Item source-commit.txt,v34-source.patch $out
           $pdb = Get-ChildItem upstream\viogpu\viogpudo -Filter viogpudo.pdb -Recurse -File | Where-Object { $_.FullName -match 'win11_arm64' } | Select-Object -First 1
           if (!$pdb) { throw 'Matching build PDB missing' }
           Copy-Item $pdb.FullName $out
@@ -145,10 +145,10 @@ jobs:
           if ($LASTEXITCODE -notin 0,3010) { throw 'Driver installation failed' }
           Write-Host "Backup: $backup. Package staged only. Do NOT update the active display adapter. Use a cloned VM and offline servicing."
           '@ | Set-Content "$out/Install.ps1"
-          Set-Content "$out/README.txt" 'Experimental test-signed package. Not Microsoft signed. INF/API build-time validators were skipped; catalog checks do not replace them. Backup entire VM before installing. Experimental source hardening: v3.2 lifecycle changes plus ActiveSize initialization, target mode indexing and error propagation. Physical timing remains unspecified for display-only hardware. Not proven to resolve crash; no live activation. Install.ps1 only stages the package and imports trust; it does not activate the driver. Use a cloned VM, shut down, and service offline with WinPE DISM. Verify selected INF and SYS hash after cold boot. Restore VM backup if display fails.'
+          Set-Content "$out/README.txt" 'Experimental test-signed package. Not Microsoft signed. INF/API build-time validators were skipped; catalog checks do not replace them. Backup entire VM before installing. Experimental source hardening: v3.3 fixes plus pinned-source target preference and current-mode monitor preference; no forced mode pinning. Physical timing remains unspecified for display-only hardware. Not proven to resolve crash; no live activation. Install.ps1 only stages the package and imports trust; it does not activate the driver. Use a cloned VM, shut down, and service offline with WinPE DISM. Verify selected INF and SYS hash after cold boot. Restore VM backup if display fails.'
       - uses: actions/upload-artifact@v4
         with:
-          name: virtdesk-graphics-v33-${{ matrix.variant }}-test-signed-arm64
+          name: virtdesk-graphics-v34-${{ matrix.variant }}-test-signed-arm64
           path: artifact/test-signed-arm64/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
