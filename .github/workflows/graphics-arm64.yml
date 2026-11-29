@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/graphics-arm64.yml'
+      - 'v35/**'
 permissions:
   contents: read
 jobs:
