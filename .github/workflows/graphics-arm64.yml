@@ -1,4 +1,4 @@
-name: VirtDesk Graphics v3.1 ARM64 (cold-boot experiments)
+name: VirtDesk Graphics v3.2 ARM64 (cold-boot experiments)
 on:
   workflow_dispatch:
   push:
@@ -29,56 +29,19 @@ jobs:
           git -C upstream submodule update --init --recursive
           if ($LASTEXITCODE -ne 0) { throw 'submodule update failed' }
           git -C upstream rev-parse HEAD | Set-Content source-commit.txt
-      - name: Apply v3.1 kernel lifecycle hardening
+      - uses: actions/checkout@v4
+        with:
+          path: virtdesk-source
+      - name: Apply v3.2 kernel lifecycle source
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $p = 'upstream/viogpu/viogpudo/viogpudo.cpp'
-          $s = (Get-Content $p -Raw).Replace("`r`n", "`n")
-          function Replace-Exact([string]$old,[string]$new) {
-            $old = $old.Replace("`r`n", "`n")
-            $new = $new.Replace("`r`n", "`n")
-            if ([regex]::Matches($script:s,[regex]::Escape($old)).Count -ne 1) { throw "Patch anchor mismatch: $old" }
-            $script:s = $script:s.Replace($old,$new)
-          }
-          Replace-Exact '    m_pHWDevice->DpcRoutine(&m_DxgkInterface);' @'
-              if (m_pHWDevice && IsHardwareInit())
-              {
-                  m_pHWDevice->DpcRoutine(&m_DxgkInterface);
-              }
-          '@
-          Replace-Exact '    m_pHWDevice->ResetDevice();' @'
-              if (m_pHWDevice && IsHardwareInit())
-              {
-                  m_pHWDevice->ResetDevice();
-              }
-          '@
-          $old = @'
-                  m_CtrlQueue.DetachBacking(resid);
-                  m_CtrlQueue.DestroyResource(resid);
-                  if (bReset == TRUE)
-                  {
-                      m_CtrlQueue.SetScanout(0, 0, 0, 0, 0, 0);
-                  }
-          '@
-          $new = @'
-                  if (bReset == TRUE)
-                  {
-                      m_CtrlQueue.SetScanout(0, 0, 0, 0, 0, 0);
-                  }
-                  m_CtrlQueue.DetachBacking(resid);
-                  m_CtrlQueue.DestroyResource(resid);
-          '@
-          Replace-Exact $old $new
-          [System.IO.File]::WriteAllText((Resolve-Path $p).Path, $s, [System.Text.UTF8Encoding]::new($false))
+          Copy-Item virtdesk-source/v32/viogpudo.cpp,virtdesk-source/v32/viogpudo.h upstream/viogpu/viogpudo/
           git -C upstream diff --check
-          if ($LASTEXITCODE) { throw 'Patch whitespace check failed' }
-          git -C upstream diff -- viogpu/viogpudo/viogpudo.cpp | Set-Content v31-source.patch
-          if (!(Get-Item v31-source.patch).Length) { throw 'Source patch is empty' }
-          git -C upstream diff --exit-code -- viogpu/viogpudo/viogpudo.cpp
-          if ($LASTEXITCODE -ne 1) { throw 'Expected modified source file' }
-          Get-Content v31-source.patch
-          $global:LASTEXITCODE = 0
+          if ($LASTEXITCODE) { throw 'Patch check failed' }
+          git -C upstream diff -- viogpu/viogpudo | Set-Content v32-source.patch
+          if (!(Get-Item v32-source.patch).Length) { throw 'Empty patch' }
+          Get-Content v32-source.patch
       - name: Verify cross-build runner and WDK
         shell: pwsh
         run: |
@@ -121,7 +84,7 @@ jobs:
           Get-FileHash "$out\viogpudo.sys" -Algorithm SHA256 | Format-List | Out-String | Set-Content "$out\sha256.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: virtdesk-graphics-v31-${{ matrix.variant }}-unsigned-arm64
+          name: virtdesk-graphics-v32-${{ matrix.variant }}-unsigned-arm64
           path: artifact/unsigned-arm64/
           if-no-files-found: error
       - name: Generate test-signed package
@@ -133,13 +96,14 @@ jobs:
           $driver = New-Item -ItemType Directory -Force "$out/Driver"
           Copy-Item artifact/unsigned-arm64/viogpudo.sys,artifact/unsigned-arm64/viogpudo.inf $driver
           $inf = Get-Content "$driver/viogpudo.inf" -Raw
+          $inf = [regex]::Replace($inf, '(?im)^\s*DriverVer\s*=.*
           if ($inf -notmatch '(?im)^\s*CatalogFile\s*=\s*viogpudo\.cat' -or $inf -notmatch 'NTarm64') { throw 'Unexpected INF' }
           $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
           $sign = Get-ChildItem $kits -Filter signtool.exe -Recurse | Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
           $cat = Get-Item (Join-Path $kits '10.0.26100.0\x86\Inf2Cat.exe')
           if (!$sign -or !$cat) { throw 'Signing tools missing' }
           Write-Host 'Creating certificate'
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk v3.1 ${{ matrix.variant }} Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048 -NotBefore (Get-Date).AddDays(-2) -NotAfter (Get-Date).AddYears(2)
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk v3.2 ${{ matrix.variant }} Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048 -NotBefore (Get-Date).AddDays(-2) -NotAfter (Get-Date).AddYears(2)
           Export-Certificate -Cert $cert -FilePath "$out/VirtDesk-Test.cer" | Out-Null
           Write-Host 'Importing certificate into runner trust store'
           & certutil.exe -f -addstore Root "$out/VirtDesk-Test.cer"
@@ -157,7 +121,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'SYS catalog verification failed' }
           & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.inf"
           if ($LASTEXITCODE) { throw 'INF catalog verification failed' }
-          Copy-Item source-commit.txt,v31-source.patch $out
+          Copy-Item source-commit.txt,v32-source.patch $out
           $pdb = Get-ChildItem upstream\viogpu\viogpudo -Filter viogpudo.pdb -Recurse -File | Where-Object { $_.FullName -match 'win11_arm64' } | Select-Object -First 1
           if (!$pdb) { throw 'Matching build PDB missing' }
           Copy-Item $pdb.FullName $out
@@ -180,10 +144,73 @@ jobs:
           if ($LASTEXITCODE -notin 0,3010) { throw 'Driver installation failed' }
           Write-Host "Backup: $backup. Package staged only. Do NOT update the active display adapter. Use a cloned VM and offline servicing."
           '@ | Set-Content "$out/Install.ps1"
-          Set-Content "$out/README.txt" 'Experimental test-signed package. Not Microsoft signed. INF/API build-time validators were skipped; catalog checks do not replace them. Backup entire VM before installing. Experimental source hardening: guarded DPC/reset callbacks and reordered scanout teardown. Not proven to resolve crash; no live activation. Install.ps1 only stages the package and imports trust; it does not activate the driver. Use a cloned VM, shut down, and service offline with WinPE DISM. Verify selected INF and SYS hash after cold boot. Restore VM backup if display fails.'
+          Set-Content "$out/README.txt" 'Experimental test-signed package. Not Microsoft signed. INF/API build-time validators were skipped; catalog checks do not replace them. Backup entire VM before installing. Experimental source hardening: StopDevice quiesce, worker join, mutex, guarded callbacks and reordered scanout teardown. Not proven to resolve crash; no live activation. Install.ps1 only stages the package and imports trust; it does not activate the driver. Use a cloned VM, shut down, and service offline with WinPE DISM. Verify selected INF and SYS hash after cold boot. Restore VM backup if display fails.'
       - uses: actions/upload-artifact@v4
         with:
-          name: virtdesk-graphics-v31-${{ matrix.variant }}-test-signed-arm64
+          name: virtdesk-graphics-v32-${{ matrix.variant }}-test-signed-arm64
+          path: artifact/test-signed-arm64/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: virtdesk-v3-${{ matrix.variant }}-build-logs
+          path: |
+            *.binlog
+            source-commit.txt
+          if-no-files-found: ignore
+, "DriverVer=11/29/2026,100.6.102.58000")
+          Set-Content "$driver/viogpudo.inf" $inf -Encoding ascii
+          if ($inf -notmatch '(?im)^\s*CatalogFile\s*=\s*viogpudo\.cat' -or $inf -notmatch 'NTarm64') { throw 'Unexpected INF' }
+          $kits = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $sign = Get-ChildItem $kits -Filter signtool.exe -Recurse | Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
+          $cat = Get-Item (Join-Path $kits '10.0.26100.0\x86\Inf2Cat.exe')
+          if (!$sign -or !$cat) { throw 'Signing tools missing' }
+          Write-Host 'Creating certificate'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=VirtDesk v3.2 ${{ matrix.variant }} Test' -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -KeyAlgorithm RSA -KeyLength 2048 -NotBefore (Get-Date).AddDays(-2) -NotAfter (Get-Date).AddYears(2)
+          Export-Certificate -Cert $cert -FilePath "$out/VirtDesk-Test.cer" | Out-Null
+          Write-Host 'Importing certificate into runner trust store'
+          & certutil.exe -f -addstore Root "$out/VirtDesk-Test.cer"
+          if ($LASTEXITCODE) { throw "Runner certificate trust failed" }
+          Write-Host 'Signing SYS'
+          & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.sys"
+          if ($LASTEXITCODE) { throw 'SYS signing failed' }
+          Write-Host 'Generating catalog'
+          & $cat.FullName "/driver:$($driver.FullName)" /os:10_GE_ARM64 /uselocaltime /verbose
+          if ($LASTEXITCODE -or !(Test-Path "$driver/viogpudo.cat")) { throw 'Catalog generation failed' }
+          Write-Host 'Signing catalog'
+          & $sign.FullName sign /v /fd SHA256 /sha1 $cert.Thumbprint "$driver/viogpudo.cat"
+          if ($LASTEXITCODE) { throw 'CAT signing failed' }
+          & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.sys"
+          if ($LASTEXITCODE) { throw 'SYS catalog verification failed' }
+          & $sign.FullName verify /pa /v /c "$driver/viogpudo.cat" "$driver/viogpudo.inf"
+          if ($LASTEXITCODE) { throw 'INF catalog verification failed' }
+          Copy-Item source-commit.txt,v32-source.patch $out
+          $pdb = Get-ChildItem upstream\viogpu\viogpudo -Filter viogpudo.pdb -Recurse -File | Where-Object { $_.FullName -match 'win11_arm64' } | Select-Object -First 1
+          if (!$pdb) { throw 'Matching build PDB missing' }
+          Copy-Item $pdb.FullName $out
+          Get-FileHash "$driver/viogpudo.sys", "$driver/viogpudo.inf", "$driver/viogpudo.cat", "$out/viogpudo.pdb" | Format-List | Out-String | Set-Content "$out/sha256.txt"
+          @'
+          $ErrorActionPreference = 'Stop'
+          if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run as Administrator' }
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') { throw 'ARM64 PowerShell required' }
+          if ((bcdedit /enum '{current}' | Out-String) -notmatch 'testsigning\s+Yes') { throw 'Enable Test Mode and reboot first' }
+          $backup = Join-Path $env:SystemDrive ('VirtDesk-DriverBackup-' + (Get-Date -Format yyyyMMdd-HHmmss))
+          New-Item -ItemType Directory -Path $backup | Out-Null
+          pnputil /export-driver * $backup
+          if ($LASTEXITCODE) { throw 'Driver backup failed' }
+          Import-Certificate -FilePath "$PSScriptRoot/VirtDesk-Test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath "$PSScriptRoot/VirtDesk-Test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new("$PSScriptRoot/VirtDesk-Test.cer")
+          if ((Get-Date) -lt $cert.NotBefore -or (Get-Date) -gt $cert.NotAfter) { throw "Certificate outside validity period" }
+          if ((Get-AuthenticodeSignature "$PSScriptRoot/Driver/viogpudo.cat").Status -ne "Valid") { throw "Catalog signature invalid" }
+          pnputil /add-driver "$PSScriptRoot/Driver/viogpudo.inf"
+          if ($LASTEXITCODE -notin 0,3010) { throw 'Driver installation failed' }
+          Write-Host "Backup: $backup. Package staged only. Do NOT update the active display adapter. Use a cloned VM and offline servicing."
+          '@ | Set-Content "$out/Install.ps1"
+          Set-Content "$out/README.txt" 'Experimental test-signed package. Not Microsoft signed. INF/API build-time validators were skipped; catalog checks do not replace them. Backup entire VM before installing. Experimental source hardening: StopDevice quiesce, worker join, mutex, guarded callbacks and reordered scanout teardown. Not proven to resolve crash; no live activation. Install.ps1 only stages the package and imports trust; it does not activate the driver. Use a cloned VM, shut down, and service offline with WinPE DISM. Verify selected INF and SYS hash after cold boot. Restore VM backup if display fails.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtdesk-graphics-v32-${{ matrix.variant }}-test-signed-arm64
           path: artifact/test-signed-arm64/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
